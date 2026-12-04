@@ -181,16 +181,52 @@ function toLogical(e) {
 const toWorld = p => ({ x: (p.x - view.ox) / view.s, y: (p.y - view.oy) / view.s });
 const toScreen = (wx, wy) => ({ x: view.ox + wx * view.s, y: view.oy + wy * view.s });
 
-function enterFullscreen() {
-  if (!input.touchMode) return;
+// ---------- volledig scherm ----------
+const IS_IPHONE = /iPhone|iPod/.test(navigator.userAgent);
+const IN_FRAME = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+function isStandalone() {
+  try {
+    return navigator.standalone === true || matchMedia('(display-mode: fullscreen)').matches ||
+           matchMedia('(display-mode: standalone)').matches;
+  } catch (e) { return false; }
+}
+const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function enterFullscreen(force = false) {   // automatisch alleen op telefoons, via de knop overal
+  if ((!input.touchMode && !force) || !fsSupported() || isFullscreen()) return;
   const el = document.documentElement;
   const req = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (!req || document.fullscreenElement) return;
   try {
     const p = req.call(el, { navigationUI: 'hide' });
-    if (p && p.then) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'))
-                     .catch(() => {});
+    const lock = () => { if (input.touchMode && screen.orientation && screen.orientation.lock)
+                           screen.orientation.lock('landscape').catch(() => {}); };
+    if (p && p.then) p.then(lock).catch(() => {}); else lock();
   } catch (e) { /* niet ondersteund */ }
+}
+function toggleFullscreen() {
+  if (!isFullscreen()) { enterFullscreen(true); return; }
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  try { const p = exit.call(document); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ok */ }
+}
+function drawFullscreenIcon(x, y, r, active) { // vier hoekjes; naar binnen = verlaten
+  const a = r * 0.42, l = r * 0.26;
+  ctx.save(); ctx.strokeStyle = C.title; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const cx = x + sx * a, cy = y + sy * a, d = active ? 1 : -1;  // richting van de pootjes
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * l * d, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + sy * l * d);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawShareIcon(x, y, s) { // iOS-deelicoon: vakje met pijl omhoog
+  ctx.save(); ctx.strokeStyle = '#6fb6ff'; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.22, y - s * 0.12); ctx.lineTo(x - s * 0.4, y - s * 0.12); ctx.lineTo(x - s * 0.4, y + s * 0.5);
+  ctx.lineTo(x + s * 0.4, y + s * 0.5); ctx.lineTo(x + s * 0.4, y - s * 0.12); ctx.lineTo(x + s * 0.22, y - s * 0.12);
+  ctx.moveTo(x, y + s * 0.2); ctx.lineTo(x, y - s * 0.55);
+  ctx.moveTo(x - s * 0.18, y - s * 0.37); ctx.lineTo(x, y - s * 0.55); ctx.lineTo(x + s * 0.18, y - s * 0.37);
+  ctx.stroke(); ctx.restore();
 }
 
 // ---------- knoppen (wereldcoördinaten) ----------
@@ -391,6 +427,12 @@ function StartScene() {
   const best = parseInt(storageGet(BEST_KEY) || '0', 10);
   const helpBtn = new Button('Hoe te spelen', W / 2, H - 92, 260, 50, () => setScene(HelpScene()));
   const start = () => { enterFullscreen(); setScene(GameScene(false)); };
+  const HINT_KEY = 'zilvervisjes-iphone-tip-gezien';
+  let iosHint = IS_IPHONE && !IN_FRAME && !isStandalone() && !storageGet(HINT_KEY);
+  const hint = { x: W / 2, y: 54, w: 760, h: 70 };
+  const hitHint = p => Math.abs(p.x - hint.x) <= hint.w / 2 && Math.abs(p.y - hint.y) <= hint.h / 2 + 8;
+  const fsBtn = { x: W - 56, y: 52, r: 30 };
+  const showFs = () => fsSupported() && !isStandalone();
   return {
     update(ms, f) {
       pulseAcc += ms; while (pulseAcc >= 50) { pulseAcc -= 50; pulse += 0.05; }
@@ -413,9 +455,34 @@ function StartScene() {
       if (input.touchMode) helpBtn.draw();
       else text('Druk op H voor hoe te spelen', W / 2, H - 80, { size: 16, weight: 'bold', color: C.title, base: 'middle' });
       text('Serdar Aydemir  -  HAN 2026', W / 2, H - 36, { size: 14, style: 'italic', color: C.prompt, base: 'middle' });
+      if (showFs()) {
+        ctx.beginPath(); ctx.arc(fsBtn.x, fsBtn.y, fsBtn.r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(232,216,168,.10)'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(232,216,168,.55)'; ctx.stroke();
+        drawFullscreenIcon(fsBtn.x, fsBtn.y, fsBtn.r, isFullscreen());
+      }
+      if (iosHint) {
+        roundRect(hint.x - hint.w / 2, hint.y - hint.h / 2, hint.w, hint.h, 16);
+        ctx.fillStyle = 'rgba(244,234,208,.96)'; ctx.fill();
+        text('Volledig scherm op je iPhone?', hint.x - hint.w / 2 + 24, hint.y - 14,
+             { size: 20, weight: 'bold', color: '#14110e', align: 'left', base: 'middle' });
+        text('Tik op', hint.x - hint.w / 2 + 24, hint.y + 15, { size: 19, color: '#14110e', align: 'left', base: 'middle' });
+        drawShareIcon(hint.x - hint.w / 2 + 104, hint.y + 15, 26);
+        text('Deel en kies \u2018Zet op beginscherm\u2019', hint.x - hint.w / 2 + 126, hint.y + 15,
+             { size: 19, color: '#14110e', align: 'left', base: 'middle' });
+        text('\u00d7', hint.x + hint.w / 2 - 30, hint.y, { size: 34, weight: 'bold', color: '#6b5e3c', base: 'middle' });
+      }
     },
-    tap(p) { if (helpBtn.hit(p)) helpBtn.action(); else start(); },
-    key(code) { if (code === 'Enter' || code === 'Space') start(); else if (code === 'KeyH') helpBtn.action(); }
+    tap(p) {
+      if (iosHint && hitHint(p)) { iosHint = false; storageSet(HINT_KEY, '1'); return; }
+      if (showFs() && dist(p.x, p.y, fsBtn.x, fsBtn.y) <= fsBtn.r + 14) { toggleFullscreen(); return; }
+      if (helpBtn.hit(p)) helpBtn.action(); else start();
+    },
+    key(code) {
+      if (code === 'Enter' || code === 'Space') start();
+      else if (code === 'KeyH') helpBtn.action();
+      else if (code === 'KeyF') toggleFullscreen();
+    }
   };
 }
 
